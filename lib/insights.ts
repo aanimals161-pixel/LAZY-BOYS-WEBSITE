@@ -33,8 +33,8 @@ function dayKey(iso: string): string {
   return new Date(iso).toISOString().slice(0, 10);
 }
 
-export function getInsights(): AdminInsights {
-  const orders = listOrders();
+export async function getInsights(): Promise<AdminInsights> {
+  const orders = await listOrders();
   const now = new Date();
   const today = dayKey(now.toISOString());
 

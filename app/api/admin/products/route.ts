@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   if (!isAdminRequest(request)) return unauthorized();
-  return Response.json({ ok: true, products: listProducts() });
+  return Response.json({ ok: true, products: await listProducts() });
 }
 
 export async function POST(request: Request) {
@@ -23,11 +23,12 @@ export async function POST(request: Request) {
   const name = text(body.name, 80);
   const categoryId = text(body.categoryId, 60);
   if (!name) return Response.json({ ok: false, error: "Product name is required." }, { status: 400 });
-  if (!listCategories().some((category) => category.id === categoryId)) {
+  const [categories, products] = await Promise.all([listCategories(), listProducts()]);
+  if (!categories.some((category) => category.id === categoryId)) {
     return Response.json({ ok: false, error: "Choose a valid category." }, { status: 400 });
   }
 
-  const product = createProduct({
+  const product = await createProduct({
     id: text(body.id, 60) || undefined,
     categoryId,
     name,
@@ -40,7 +41,7 @@ export async function POST(request: Request) {
     tone: tone(body.tone),
     customizable: boolean(body.customizable, false),
     active: boolean(body.active, true),
-    sortOrder: Math.round(number(body.sortOrder, listProducts().length, 0, 9999)),
+    sortOrder: Math.round(number(body.sortOrder, products.length, 0, 9999)),
   });
 
   return Response.json({ ok: true, product }, { status: 201 });

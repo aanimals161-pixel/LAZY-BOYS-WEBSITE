@@ -6,5 +6,5 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   if (!isAdminRequest(request)) return unauthorized();
-  return Response.json({ ok: true, insights: getInsights() });
+  return Response.json({ ok: true, insights: await getInsights() });
 }

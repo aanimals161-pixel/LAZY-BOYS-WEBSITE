@@ -6,5 +6,6 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   if (!isAdminRequest(request)) return unauthorized();
-  return Response.json({ ok: true, orders: listOrders().map(toPublicOrder) });
+  const orders = await listOrders();
+  return Response.json({ ok: true, orders: orders.map(toPublicOrder) });
 }

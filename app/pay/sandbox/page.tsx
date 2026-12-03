@@ -38,8 +38,8 @@ export default async function SandboxPaymentPage({
   searchParams: Promise<{ token?: string }>;
 }) {
   const { token } = await searchParams;
-  const intent = token ? getPaymentIntent(token) : undefined;
-  const order = intent ? getOrderByCode(intent.order_code) : undefined;
+  const intent = token ? await getPaymentIntent(token) : undefined;
+  const order = intent ? await getOrderByCode(intent.order_code) : undefined;
 
   if (!mockPaymentsEnabled()) {
     return (

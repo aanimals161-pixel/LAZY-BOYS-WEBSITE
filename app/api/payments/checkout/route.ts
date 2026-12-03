@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   if (digits(phone).length < 7) return fail("Enter the phone number used for this order.");
   if (!isOnlinePaymentMethod(method)) return fail("Choose a valid online payment method.");
 
-  const order = getOrderByCode(code);
+  const order = await getOrderByCode(code);
   if (!order || digits(order.phone) !== digits(phone)) {
     return fail("Order not found.", 404);
   }
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
 
   try {
     const origin = new URL(request.url).origin;
-    const { redirectUrl } = startOnlinePayment(order, method, origin);
+    const { redirectUrl } = await startOnlinePayment(order, method, origin);
     return Response.json({ ok: true, redirectUrl });
   } catch (error) {
     if (error instanceof PaymentConfigurationError) {

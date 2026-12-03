@@ -31,7 +31,7 @@ export async function PATCH(request: Request, { params }: Context) {
     return Response.json({ ok: false, error: "Choose a valid status." }, { status: 400 });
   }
 
-  const order = setOrderStatus(code, status);
+  const order = await setOrderStatus(code, status);
   if (!order) return Response.json({ ok: false, error: "Order not found." }, { status: 404 });
   return Response.json({ ok: true, order: toPublicOrder(order) });
 }

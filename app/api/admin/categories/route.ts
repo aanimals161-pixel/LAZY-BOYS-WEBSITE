@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   if (!isAdminRequest(request)) return unauthorized();
-  return Response.json({ ok: true, categories: listCategories() });
+  return Response.json({ ok: true, categories: await listCategories() });
 }
 
 export async function POST(request: Request) {
@@ -23,12 +23,12 @@ export async function POST(request: Request) {
   const label = text(body.label, 50);
   if (!label) return Response.json({ ok: false, error: "Category name is required." }, { status: 400 });
 
-  const category = createCategory({
+  const category = await createCategory({
     id: text(body.id, 60) || undefined,
     label,
     icon: text(body.icon, 8) || "✦",
     description: text(body.description, 160),
-    sortOrder: number(body.sortOrder, listCategories().length, 0, 999),
+    sortOrder: number(body.sortOrder, (await listCategories()).length, 0, 999),
     active: boolean(body.active, true),
   });
 

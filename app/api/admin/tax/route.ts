@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   if (!isAdminRequest(request)) return unauthorized();
-  return Response.json({ ok: true, tax: getTaxSettings() });
+  return Response.json({ ok: true, tax: await getTaxSettings() });
 }
 
 export async function PATCH(request: Request) {
@@ -26,5 +26,5 @@ export async function PATCH(request: Request) {
   if ("enabled" in body) patch.enabled = boolean(body.enabled, false);
   if ("appliesToDelivery" in body) patch.appliesToDelivery = boolean(body.appliesToDelivery, false);
 
-  return Response.json({ ok: true, tax: updateTaxSettings(patch) });
+  return Response.json({ ok: true, tax: await updateTaxSettings(patch) });
 }

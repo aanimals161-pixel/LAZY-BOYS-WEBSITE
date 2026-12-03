@@ -21,18 +21,18 @@ export function onlinePaymentsEnabled(): boolean {
   return mockPaymentsEnabled();
 }
 
-export function startOnlinePayment(
+export async function startOnlinePayment(
   order: StoredOrder,
   method: OnlinePaymentMethod,
   origin: string,
-): { redirectUrl: string } {
+): Promise<{ redirectUrl: string }> {
   if (!mockPaymentsEnabled()) {
     throw new PaymentConfigurationError(
       "Online payments are not configured yet. Please choose cash on delivery.",
     );
   }
 
-  const intent = createPaymentIntent({
+  const intent = await createPaymentIntent({
     orderCode: order.code,
     provider: "sandbox",
     method,

@@ -35,7 +35,7 @@ export async function PATCH(request: Request, { params }: Context) {
   if ("sortOrder" in body) patch.sortOrder = number(body.sortOrder, 0, 0, 999);
   if ("active" in body) patch.active = boolean(body.active, true);
 
-  const category = updateCategory(id, patch);
+  const category = await updateCategory(id, patch);
   if (!category) return Response.json({ ok: false, error: "Category not found." }, { status: 404 });
   return Response.json({ ok: true, category });
 }
@@ -43,7 +43,7 @@ export async function PATCH(request: Request, { params }: Context) {
 export async function DELETE(request: Request, { params }: Context) {
   if (!isAdminRequest(request)) return unauthorized();
   const { id } = await params;
-  const result = deleteCategory(id);
+  const result = await deleteCategory(id);
   if (!result.ok) {
     return Response.json({ ok: false, error: result.error ?? "Could not delete category." }, { status: 400 });
   }

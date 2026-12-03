@@ -47,7 +47,7 @@ export async function POST(request: Request) {
     return fail("Your cart needs at least one item.");
   }
 
-  const catalog = getPricingCatalog();
+  const catalog = await getPricingCatalog();
   const pricedItems: {
     name: string;
     qty: number;
@@ -84,14 +84,14 @@ export async function POST(request: Request) {
     pricedItems.push({ name: item.name, qty, addOnNames, lineTotal });
   }
 
-  const tax = getTaxSettings();
+  const tax = await getTaxSettings();
   const deliveryFee = mode === "delivery" ? deliveryFeeFor(subtotal) : 0;
   const taxRate = tax.enabled ? tax.ratePercent : 0;
   const taxAmount = calculateTax(subtotal, deliveryFee, tax);
   const total = subtotal + deliveryFee + taxAmount;
 
   try {
-    const order = createOrder({
+    const order = await createOrder({
       customerName,
       phone,
       mode,
@@ -120,7 +120,7 @@ export async function GET(request: Request) {
   if (!code) return fail("Enter your order code.");
   if (digits(phone).length < 7) return fail("Enter the phone number used for the order.");
 
-  const order = getOrderByCode(code);
+  const order = await getOrderByCode(code);
   if (!order || digits(order.phone) !== digits(phone)) {
     return fail("No order found with that code and number.", 404);
   }

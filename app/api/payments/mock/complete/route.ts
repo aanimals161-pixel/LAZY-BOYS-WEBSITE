@@ -26,14 +26,14 @@ export async function POST(request: Request) {
   if (!/^[a-f0-9]{48}$/.test(token)) return fail("Invalid payment token.");
   if (!outcome) return fail("Choose a valid payment outcome.");
 
-  const intent = getPaymentIntent(token);
+  const intent = await getPaymentIntent(token);
   if (!intent) return fail("This payment session has expired.", 404);
   if (intent.status !== "pending" && !(intent.status === "paid" && outcome === "paid")) {
     return fail("This payment session is already closed.", 409);
   }
 
   try {
-    const result = completePaymentIntent(token, outcome);
+    const result = await completePaymentIntent(token, outcome);
     if (!result?.order) return fail("Order not found for this payment.", 404);
 
     const paymentState = outcome === "paid" ? "success" : "failed";

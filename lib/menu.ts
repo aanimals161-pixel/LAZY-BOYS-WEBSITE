@@ -1,7 +1,7 @@
 /**
  * Lazy Boys seed data — initial categories, products, add-ons and site details.
- * On first run these values seed the SQLite catalog; after that, manage the live
- * menu, prices and tax settings from /admin.
+ * The catalog is seeded into Supabase with supabase/seed.sql; after that, the
+ * live menu, prices and tax settings are managed from /admin.
  */
 
 export type Category = "burger" | "wrap" | "fries";

@@ -6,10 +6,15 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   if (!isAdminRequest(request)) return unauthorized();
+  const [categories, products, tax] = await Promise.all([
+    listCategories(),
+    listProducts(),
+    getTaxSettings(),
+  ]);
   return Response.json({
     ok: true,
-    categories: listCategories(),
-    products: listProducts(),
-    tax: getTaxSettings(),
+    categories,
+    products,
+    tax,
   });
 }

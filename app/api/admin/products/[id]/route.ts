@@ -25,7 +25,7 @@ export async function PATCH(request: Request, { params }: Context) {
   }
   if ("categoryId" in body) {
     patch.categoryId = text(body.categoryId, 60);
-    if (!listCategories().some((category) => category.id === patch.categoryId)) {
+    if (!(await listCategories()).some((category) => category.id === patch.categoryId)) {
       return Response.json({ ok: false, error: "Choose a valid category." }, { status: 400 });
     }
   }
@@ -40,7 +40,7 @@ export async function PATCH(request: Request, { params }: Context) {
   if ("active" in body) patch.active = boolean(body.active, true);
   if ("sortOrder" in body) patch.sortOrder = Math.round(number(body.sortOrder, 0, 0, 9999));
 
-  const product = updateProduct(id, patch);
+  const product = await updateProduct(id, patch);
   if (!product) return Response.json({ ok: false, error: "Product not found." }, { status: 404 });
   return Response.json({ ok: true, product });
 }
@@ -48,7 +48,7 @@ export async function PATCH(request: Request, { params }: Context) {
 export async function DELETE(request: Request, { params }: Context) {
   if (!isAdminRequest(request)) return unauthorized();
   const { id } = await params;
-  if (!deleteProduct(id)) {
+  if (!(await deleteProduct(id))) {
     return Response.json({ ok: false, error: "Product not found." }, { status: 404 });
   }
   return Response.json({ ok: true });

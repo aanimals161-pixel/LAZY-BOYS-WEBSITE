@@ -1,8 +1,6 @@
-import { DatabaseSync } from "node:sqlite";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import path from "node:path";
 import type { OnlinePaymentMethod, PaymentMethod, PaymentStatus } from "@/lib/payment-methods";
+import { SupabaseRequestError, eq, insertRows, rpc, selectRows, updateRows } from "@/lib/supabase";
 
 export type OrderMode = "delivery" | "pickup";
 
@@ -62,80 +60,17 @@ export type PaymentIntent = {
   paid_at: string | null;
 };
 
-const dataDir = path.join(process.cwd(), "data");
-mkdirSync(dataDir, { recursive: true });
-
-export const db = new DatabaseSync(path.join(dataDir, "lazyboys.db"));
-db.exec("PRAGMA journal_mode = WAL;");
-db.exec(`
-  CREATE TABLE IF NOT EXISTS orders (
-    id TEXT PRIMARY KEY,
-    code TEXT NOT NULL UNIQUE,
-    customer_name TEXT NOT NULL,
-    phone TEXT NOT NULL,
-    mode TEXT NOT NULL,
-    address TEXT,
-    notes TEXT,
-    items TEXT NOT NULL,
-    subtotal INTEGER NOT NULL,
-    delivery_fee INTEGER NOT NULL,
-    tax_amount INTEGER NOT NULL DEFAULT 0,
-    tax_rate REAL NOT NULL DEFAULT 0,
-    total INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    admin_status TEXT,
-    payment_method TEXT NOT NULL DEFAULT 'cod',
-    payment_status TEXT NOT NULL DEFAULT 'unpaid',
-    payment_ref TEXT,
-    paid_at TEXT,
-    created_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_orders_code ON orders(code);
-  CREATE TABLE IF NOT EXISTS payment_intents (
-    token TEXT PRIMARY KEY,
-    order_code TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    method TEXT NOT NULL,
-    amount INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    provider_ref TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    paid_at TEXT
-  );
-  CREATE INDEX IF NOT EXISTS idx_payment_intents_order ON payment_intents(order_code);
-`);
-
-// Keep older local databases in sync with the current schema.
-const orderColumns = (db.prepare("PRAGMA table_info(orders)").all() as { name: string }[]).map(
-  (column) => column.name,
-);
-const migrations: [string, string][] = [
-  ["tax_amount", "INTEGER NOT NULL DEFAULT 0"],
-  ["tax_rate", "REAL NOT NULL DEFAULT 0"],
-  ["admin_status", "TEXT"],
-  ["payment_method", "TEXT NOT NULL DEFAULT 'cod'"],
-  ["payment_status", "TEXT NOT NULL DEFAULT 'unpaid'"],
-  ["payment_ref", "TEXT"],
-  ["paid_at", "TEXT"],
-];
-for (const [column, definition] of migrations) {
-  if (!orderColumns.includes(column)) {
-    db.exec(`ALTER TABLE orders ADD COLUMN ${column} ${definition}`);
-  }
-}
-
-export function getDb(): DatabaseSync {
-  return db;
-}
-
 function makeCode(): string {
   const stamp = Date.now().toString(36).toUpperCase().slice(-4);
   const suffix = Math.floor(Math.random() * 900 + 100);
   return `LB-${stamp}${suffix}`;
 }
 
-export function createOrder(input: {
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof SupabaseRequestError && error.code === "23505";
+}
+
+export async function createOrder(input: {
   customerName: string;
   phone: string;
   mode: OrderMode;
@@ -148,149 +83,100 @@ export function createOrder(input: {
   taxRate: number;
   total: number;
   paymentMethod: PaymentMethod;
-}): StoredOrder {
-  let code = makeCode();
-  while (db.prepare("SELECT 1 FROM orders WHERE code = ?").get(code)) {
-    code = makeCode();
+}): Promise<StoredOrder> {
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const order: StoredOrder = {
+      id: randomUUID(),
+      code: makeCode(),
+      customer_name: input.customerName,
+      phone: input.phone,
+      mode: input.mode,
+      address: input.address,
+      notes: input.notes,
+      items: JSON.stringify(input.items),
+      subtotal: input.subtotal,
+      delivery_fee: input.deliveryFee,
+      tax_amount: input.taxAmount,
+      tax_rate: input.taxRate,
+      total: input.total,
+      status: "Received",
+      admin_status: null,
+      payment_method: input.paymentMethod,
+      payment_status: input.paymentMethod === "cod" ? "unpaid" : "pending",
+      payment_ref: null,
+      paid_at: null,
+      created_at: new Date().toISOString(),
+    };
+
+    try {
+      const rows = await insertRows<StoredOrder>("orders", [order]);
+      return rows[0] ?? order;
+    } catch (error) {
+      if (isUniqueViolation(error) && attempt < 5) continue;
+      throw error;
+    }
   }
 
-  const order: StoredOrder = {
-    id: randomUUID(),
-    code,
-    customer_name: input.customerName,
-    phone: input.phone,
-    mode: input.mode,
-    address: input.address,
-    notes: input.notes,
-    items: JSON.stringify(input.items),
-    subtotal: input.subtotal,
-    delivery_fee: input.deliveryFee,
-    tax_amount: input.taxAmount,
-    tax_rate: input.taxRate,
-    total: input.total,
-    status: "Received",
-    admin_status: null,
-    payment_method: input.paymentMethod,
-    payment_status: input.paymentMethod === "cod" ? "unpaid" : "pending",
-    payment_ref: null,
-    paid_at: null,
-    created_at: new Date().toISOString(),
-  };
-
-  db.prepare(
-    `INSERT INTO orders
-      (id, code, customer_name, phone, mode, address, notes, items, subtotal, delivery_fee,
-       tax_amount, tax_rate, total, status, admin_status, payment_method, payment_status,
-       payment_ref, paid_at, created_at)
-     VALUES
-      (@id, @code, @customer_name, @phone, @mode, @address, @notes, @items, @subtotal, @delivery_fee,
-       @tax_amount, @tax_rate, @total, @status, @admin_status, @payment_method, @payment_status,
-       @payment_ref, @paid_at, @created_at)`,
-  ).run(order);
-
-  return order;
+  throw new Error("Could not generate a unique order code.");
 }
 
-export function getOrderByCode(code: string): StoredOrder | undefined {
-  return db.prepare("SELECT * FROM orders WHERE code = ?").get(code.toUpperCase()) as
-    | StoredOrder
-    | undefined;
+export async function getOrderByCode(code: string): Promise<StoredOrder | undefined> {
+  const rows = await selectRows<StoredOrder>("orders", [eq("code", code.toUpperCase())]);
+  return rows[0];
 }
 
-export function listOrders(): StoredOrder[] {
-  return db.prepare("SELECT * FROM orders ORDER BY created_at DESC").all() as StoredOrder[];
+export async function listOrders(): Promise<StoredOrder[]> {
+  return selectRows<StoredOrder>("orders", ["order=created_at.desc"]);
 }
 
-export function setOrderStatus(code: string, status: string): StoredOrder | undefined {
-  const result = db
-    .prepare("UPDATE orders SET admin_status = ? WHERE code = ? RETURNING *")
-    .get(status, code.toUpperCase()) as StoredOrder | undefined;
-  return result;
+export async function setOrderStatus(
+  code: string,
+  status: string,
+): Promise<StoredOrder | undefined> {
+  const rows = await updateRows<StoredOrder>("orders", [eq("code", code.toUpperCase())], {
+    admin_status: status,
+  });
+  return rows[0];
 }
 
-export function createPaymentIntent(input: {
+export async function createPaymentIntent(input: {
   orderCode: string;
   provider: string;
   method: OnlinePaymentMethod;
   amount: number;
-}): PaymentIntent {
+}): Promise<PaymentIntent> {
   const token = randomBytes(24).toString("hex");
-  const now = new Date().toISOString();
+  const rows = await rpc<PaymentIntent[]>("create_payment_intent", {
+    p_token: token,
+    p_order_code: input.orderCode.toUpperCase(),
+    p_provider: input.provider,
+    p_method: input.method,
+    p_amount: input.amount,
+  });
 
-  db.exec("BEGIN");
-  try {
-    db.prepare(
-      `INSERT INTO payment_intents
-        (token, order_code, provider, method, amount, status, provider_ref, created_at, updated_at, paid_at)
-       VALUES
-        (@token, @order_code, @provider, @method, @amount, @status, NULL, @created_at, @updated_at, NULL)`,
-    ).run({
-      token,
-      order_code: input.orderCode.toUpperCase(),
-      provider: input.provider,
-      method: input.method,
-      amount: input.amount,
-      status: "pending",
-      created_at: now,
-      updated_at: now,
-    });
-    db.prepare(
-      `UPDATE orders SET payment_method = ?, payment_status = 'pending' WHERE code = ?`,
-    ).run(input.method, input.orderCode.toUpperCase());
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-
-  return getPaymentIntent(token)!;
+  const intent = rows[0];
+  if (!intent) throw new Error("The payment session could not be created.");
+  return intent;
 }
 
-export function getPaymentIntent(token: string): PaymentIntent | undefined {
-  return db.prepare("SELECT * FROM payment_intents WHERE token = ?").get(token) as
-    | PaymentIntent
-    | undefined;
+export async function getPaymentIntent(token: string): Promise<PaymentIntent | undefined> {
+  const rows = await selectRows<PaymentIntent>("payment_intents", [eq("token", token)]);
+  return rows[0];
 }
 
-export function completePaymentIntent(
+export async function completePaymentIntent(
   token: string,
   outcome: "paid" | "failed",
-): { intent: PaymentIntent; order: StoredOrder | undefined } | undefined {
-  const intent = getPaymentIntent(token);
+): Promise<{ intent: PaymentIntent; order: StoredOrder | undefined } | undefined> {
+  const rows = await rpc<PaymentIntent[]>("complete_payment_intent", {
+    p_token: token,
+    p_outcome: outcome,
+  });
+  const intent = rows[0];
   if (!intent) return undefined;
 
-  const order = getOrderByCode(intent.order_code);
-  if (intent.status === "paid") return { intent, order };
-  if (!order) return { intent, order: undefined };
-
-  const now = new Date().toISOString();
-  const providerRef = outcome === "paid" ? `sandbox_${token.slice(0, 12)}` : null;
-
-  db.exec("BEGIN");
-  try {
-    db.prepare(
-      `UPDATE payment_intents
-       SET status = ?, provider_ref = ?, updated_at = ?, paid_at = ?
-       WHERE token = ?`,
-    ).run(outcome, providerRef, now, outcome === "paid" ? now : null, token);
-    db.prepare(
-      `UPDATE orders
-       SET payment_method = ?, payment_status = ?, payment_ref = ?, paid_at = ?
-       WHERE code = ?`,
-    ).run(
-      intent.method,
-      outcome,
-      providerRef,
-      outcome === "paid" ? now : null,
-      intent.order_code,
-    );
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-
-  return { intent: getPaymentIntent(token)!, order: getOrderByCode(intent.order_code) };
+  const order = await getOrderByCode(intent.order_code);
+  return { intent, order };
 }
 
 export function orderStatus(order: StoredOrder): { status: string; eta: string } {

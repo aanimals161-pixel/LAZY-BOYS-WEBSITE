@@ -1,12 +1,39 @@
 # Lazy Boys — Cloud Kitchen Website
 
-A single-page, modern restaurant site for Lazy Boys, built with **Next.js 16 (App Router)**, React 19 and **SQLite** via Node's built-in `node:sqlite`. Customers browse a photography-led menu, customise items with add-ons, build a cart and pay by cash on delivery, card, JazzCash or Easypaisa. Online payments currently run through a sandbox checkout; orders are validated and priced again on the server, then saved to SQLite.
+A single-page restaurant site for Lazy Boys, built with **Next.js 16 (App Router)** and React 19. Customers browse the menu, customise items, build a cart and pay by cash on delivery, card, JazzCash or Easypaisa. Orders are validated and re-priced on the server, then stored in **Supabase**.
+
+The app is stateless and serverless-ready. There is no SQLite database, no local file writes and no runtime migration step, so it can run on Vercel, GoDaddy or any platform that supports Next.js.
 
 An admin panel at `/admin` manages products, categories, tax settings, orders and business insights.
 
 ## Run it locally
 
-Requires **Node.js 22.5+** (tested on Node 26) because the app uses the built-in `node:sqlite` module.
+Requirements:
+
+- Node.js 22 or newer
+- A Supabase project
+
+### 1. Create the Supabase tables
+
+In the Supabase dashboard, open **SQL Editor** and run:
+
+1. `supabase/schema.sql` — tables, indexes, row-level security and payment functions.
+2. `supabase/seed.sql` — initial menu, add-ons and tax settings for a brand-new database.
+
+Skip `seed.sql` if you are migrating an existing local database; the migration script imports your live catalog and orders instead.
+
+### 2. Configure environment variables
+
+Copy `.env.example` to `.env.local` and fill in:
+
+```env
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+```
+
+Use the **service role** key only on the server. It bypasses row-level security and must never be exposed to the browser. Do not rename it to a `NEXT_PUBLIC_` variable.
+
+### 3. Start the app
 
 ```bash
 npm install
@@ -25,6 +52,38 @@ npm run build
 npm run start
 ```
 
+## Migrating the old SQLite data
+
+`scripts/migrate-sqlite-to-supabase.mjs` copies the old `data/lazyboys.db` catalog, tax settings, orders and payment intents into Supabase. It is a one-time developer tool and is not loaded by the Next.js app.
+
+The script uses the `sqlite3` command-line tool in read-only mode, so it does not add `node:sqlite` or `node:fs` to the application.
+
+1. Run `supabase/schema.sql` in Supabase.
+2. Make sure the `sqlite3` CLI is installed and available on your PATH. Common installs: `winget install SQLite.SQLite` on Windows, `brew install sqlite3` on macOS, or `sudo apt install sqlite3` on Ubuntu.
+3. Run:
+
+```bash
+SUPABASE_URL=https://your-project.supabase.co \
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key \
+npm run migrate:sqlite
+```
+
+On PowerShell:
+
+```powershell
+$env:SUPABASE_URL="https://your-project.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY="your-service-role-key"
+npm run migrate:sqlite
+```
+
+To use a different database file:
+
+```bash
+SQLITE_DB=path/to/lazyboys.db npm run migrate:sqlite
+```
+
+The script merges rows by primary key and does not delete anything already in Supabase. Run it once, check the admin panel, then retire the old `data/` directory.
+
 ## Admin panel
 
 Go to `/admin` and log in.
@@ -34,7 +93,7 @@ Go to `/admin` and log in.
 - Optional: set `ADMIN_SECRET` to a long random string to sign admin sessions independently of the password.
 - Optional: set `ADMIN_COOKIE_SECURE=false` only if the app is served over plain HTTP behind a trusted proxy.
 
-See `.env.example` for the variables.
+See `.env.example` for all variables.
 
 From the control room you can:
 
@@ -44,7 +103,7 @@ From the control room you can:
 - **Tax settings** — set the tax label and percentage, enable/disable it, choose whether it applies to the delivery fee, and preview the effect on a sample order.
 - **Orders** — list every order, see the payment method and payment status, and manually update its kitchen status. The public tracking page shows any manual status override immediately.
 
-Changes are saved to SQLite and appear on the public site after a refresh (the site also refreshes its catalog when the tab regains focus).
+Changes are saved to Supabase and appear on the public site after a refresh (the site also refreshes its catalog when the tab regains focus).
 
 ## Payments
 
@@ -93,14 +152,22 @@ Add the chosen provider's adapter to `lib/payments.ts`, keep the same `createPay
 - All prices are in PKR. Delivery fee PKR 39, free above PKR 499. Pickup has no fee.
 - Checkout supports cash on delivery, debit/credit card, JazzCash and Easypaisa.
 - Online methods use a sandbox hosted-checkout flow. No card number, expiry, CVV or wallet PIN is collected by this site.
-- Order and payment status update independently; payment is only marked paid after the server-side sandbox callback succeeds.
+- Order and payment status update independently; payment is only marked paid after the server-side callback succeeds.
 - Kitchen status updates automatically from the order timestamp unless an admin overrides it.
 
-## Seed data
+## Database
 
-`lib/menu.ts` seeds the initial categories, products, add-ons and site details when the database is first created. After that, the admin panel is the source of truth for catalog and tax settings.
+Supabase stores:
 
-`lib/catalog.ts` reads/writes the SQLite catalog tables and serves the public menu API.
+- `orders` — customer orders, admin status overrides, payment method and payment status.
+- `payment_intents` — single-use payment sessions and provider references.
+- `catalog_categories` — menu categories.
+- `catalog_products` — products and add-ons.
+- `tax_settings` — active tax configuration.
+
+Tables use row-level security. The app accesses them from server routes with the service-role key, so no database credentials are sent to visitors.
+
+The tables and payment functions are created once by `supabase/schema.sql`. The app never runs `CREATE TABLE`, migrations or seed writes at runtime. Order and payment completion are performed by the `create_payment_intent` and `complete_payment_intent` Postgres functions so the two writes happen atomically.
 
 ## API
 
@@ -141,19 +208,12 @@ All admin endpoints require the `lb_admin` session cookie obtained from `POST /a
 | `PATCH` | `/api/admin/orders/[code]` | Update an order status. |
 | `GET` | `/api/admin/insights` | Revenue, sales and order insights. |
 
-## Database
+## Deploying
 
-The database is created automatically at `data/lazyboys.db` on first API use. It stores:
-
-- `orders` — customer orders, admin status overrides, payment method and payment status.
-- `payment_intents` — single-use sandbox payment sessions and provider references.
-- `catalog_categories` — menu categories.
-- `catalog_products` — products and add-ons.
-- `tax_settings` — active tax configuration.
-
-The file is ignored by Git. Deleting it resets the catalog to the seed data in `lib/menu.ts` and removes all orders.
-
-For deployment, make sure the host has a persistent filesystem (or point the database path at a mounted volume), otherwise catalog edits and orders will be lost on restart.
+1. Create the Supabase project and run `supabase/schema.sql` (and `supabase/seed.sql` or the migration script).
+2. Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSWORD` and `ADMIN_SECRET` to the host's environment variables.
+3. Set `PAYMENT_ALLOW_MOCK=false` or remove it before accepting real traffic.
+4. Deploy with the platform's standard Next.js build command. No persistent disk or mounted volume is required.
 
 ## Notes
 
@@ -163,4 +223,3 @@ For deployment, make sure the host has a persistent filesystem (or point the dat
 - Online payments are sandbox-only until a live gateway adapter and merchant credentials are added. The sandbox does not transfer money.
 - The success screen shows the order code, payment state, kitchen status and a payment retry button when payment is still pending or failed.
 - `npm run typecheck` checks TypeScript without building.
-# LAZY-BOYS-WEBSITE
